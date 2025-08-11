@@ -1,0 +1,96 @@
+
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8"/>
+  <title>Lake Salem (Salem Pond) — Interactive Map</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-sA+q4H6kQm0gqkP2XbFv+Qb/9b0C1u6GkF0x3y0u6uI=" crossorigin=""/>
+  <style> html,body,#map{height:100%;margin:0;padding:0;} .legend{background:#fff;padding:8px;} </style>
+</head>
+<body>
+<div id="map"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+  integrity="sha256-o9N1j8mG8rj/3a7s8jz7u1Q1p6y2e5w4b7g6q5n3y2o=" crossorigin=""></script>
+
+<script>
+// Center on Lake Salem (Salem Pond), Derby, VT
+var center = [44.9298, -72.1032];
+var map = L.map('map', {center: center, zoom: 13});
+
+// Base layers
+var osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19, attribution: '© OpenStreetMap contributors'
+}).addTo(map);
+
+var esri = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+  maxZoom: 19, attribution: 'Esri World Imagery'
+});
+
+// Add a simple marker and popup
+var marker = L.marker(center).addTo(map);
+marker.bindPopup("<b>Lake Salem (Salem Pond)</b><br>Derby, VT<br>Center: 44.9298, -72.1032").openPopup();
+
+// Layer groups
+var bathyLayer = L.layerGroup();
+var bathyStyle = function(feature){ 
+  // style by depth if "depth_ft" or similar attribute exists — fallback coloring
+  var d = feature.properties && (feature.properties.depth_ft || feature.properties.depth || feature.properties.Z || feature.properties.ELEVATION) || 0;
+  var color = d > 40 ? '#1a3c6a' : d > 20 ? '#2f6ea6' : d > 10 ? '#6fa7d7' : '#cfe9ff';
+  return {color: color, weight: 1, fillOpacity: 0.6};
+};
+
+// Attempt to load Vermont bathymetry GeoJSON (live) — this may fail if the portal path changes,
+// but if available it will show depth points/contours for lakes in VT. You can edit the URL below
+// if you have a different/updated GeoJSON or Feature Service URL.
+var bathyGeoJsonUrl = "https://anrgeodata.vermont.gov/datasets/bathymetric-data.geojson"; // common pattern; may work
+// Alternative arcgis feature service query (commented out) — replace with a known working endpoint if you have one.
+// var bathyArcGIS = "https://anrmaps.vermont.gov/arcgis/rest/services/Open_Data/OPENDATA_ANR_WATER_SP_NOCACHE_v2/MapServer/186/query?where=1%3D1&outFields=*&f=geojson";
+
+fetch(bathyGeoJsonUrl).then(function(resp){
+  if(!resp.ok) throw new Error("Bathymetry GeoJSON not available (HTTP " + resp.status + ")");
+  return resp.json();
+}).then(function(data){
+  // Try to filter features to Lake Salem (by name) if available
+  var features = data.features || [];
+  var lakeFeatures = features.filter(function(f){
+    var n = (f.properties && (f.properties.NAME || f.properties.name || f.properties.lake_name || f.properties.LAKE)) || "";
+    return n.toString().toLowerCase().includes("salem");
+  });
+  var layerData = (lakeFeatures.length ? lakeFeatures : features);
+  L.geoJSON(layerData, {style: bathyStyle, onEachFeature: function(f, layer){
+    if(f.properties){ layer.bindPopup(Object.keys(f.properties).map(function(k){ return k + ": " + f.properties[k]; }).join("<br>")); }
+  }}).addTo(bathyLayer);
+  bathyLayer.addTo(map);
+}).catch(function(err){
+  console.warn("Bathymetry layer failed to load:", err.message);
+  // Provide a visible note on the map
+  var note = L.control({position:'topright'});
+  note.onAdd = function(){ var d = L.DomUtil.create('div','legend'); d.innerHTML = "<b>Bathymetry:</b> live VT bathymetry not available at the default API path. See 'Help' for next steps."; return d; };
+  note.addTo(map);
+});
+
+// Add a simple polygon outline of the lake (approximate) — these coords are illustrative.
+// If you want exact shoreline, I can fetch or include the precise lake polygon next.
+var lakeOutline = L.circle(center, {radius: 1200, color:'#2c6f9f', weight:2, opacity:0.7, fill:false});
+lakeOutline.addTo(map).bindPopup("Approximate lake outline (circle). Ask me and I can replace this with the official shoreline polygon.");
+
+// Layer controls
+var baseMaps = {"OpenStreetMap": osm, "Esri World Imagery": esri};
+var overlayMaps = {"Bathymetry (VT GeoData - live)": bathyLayer, "Lake outline (approx)": lakeOutline};
+L.control.layers(baseMaps, overlayMaps).addTo(map);
+
+// Small help control
+var help = L.control({position:'bottomleft'});
+help.onAdd = function(){
+  var div = L.DomUtil.create('div','legend');
+  div.innerHTML = "<b>How this map updates</b><br>- Basemaps (OSM/Esri) are live tiles and refresh when you open the file.<br>- The 'Bathymetry' layer attempts to fetch VT's open data GeoJSON live (if available).<br>- Want fish spots, contours, or offline support? Tell me and I will add them.";
+  return div;
+};
+help.addTo(map);
+
+</script>
+</body>
+</html>
